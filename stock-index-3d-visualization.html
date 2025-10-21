@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stock Index 3D Nebula Visualization</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Courier New', monospace;
+            background: #000;
+            overflow: hidden;
+        }
+
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #info-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #00ffff;
+            max-width: 300px;
+            font-size: 12px;
+            z-index: 100;
+        }
+
+        #info-panel h2 {
+            font-size: 18px;
+            margin-bottom: 15px;
+            color: #00ffff;
+            text-shadow: 0 0 10px #00ffff;
+        }
+
+        #info-panel h3 {
+            font-size: 14px;
+            margin: 10px 0 5px 0;
+            color: #ffaa00;
+        }
+
+        .index-info {
+            margin: 5px 0;
+            padding: 5px;
+            background: rgba(255, 255, 255, 0.05);
+            border-left: 3px solid;
+        }
+
+        .positive {
+            color: #00ff88;
+            border-left-color: #00ff88;
+        }
+
+        .negative {
+            color: #ff4466;
+            border-left-color: #ff4466;
+        }
+
+        .stock-item {
+            font-size: 11px;
+            margin-left: 10px;
+            padding: 2px 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+
+    <div id="info-panel">
+        <h2>Stock Index 3D Dashboard</h2>
+        <div id="market-data"></div>
+    </div>
+
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- dat.GUI CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/dat-gui/0.7.7/dat.gui.min.js"></script>
+
+    <script>
+        // =====================================
+        // 1. 데이터 생성 - 시뮬레이션 주가 데이터
+        // =====================================
+
+        class StockDataSimulator {
+            constructor() {
+                this.indices = {
+                    'NYSE': { color: '#FF6B6B', change: 0, stocks: [] },
+                    'NASDAQ': { color: '#4ECDC4', change: 0, stocks: [] },
+                    'KOSPI': { color: '#FFE66D', change: 0, stocks: [] },
+                    'KOSDAQ': { color: '#95E1D3', change: 0, stocks: [] }
+                };
+
+                this.generateData();
+            }
+
+            generateData() {
+                const stockNames = {
+                    'NYSE': ['Berkshire', 'JPMorgan', 'Johnson&J', 'Visa', 'UnitedHealth'],
+                    'NASDAQ': ['Apple', 'Microsoft', 'Amazon', 'Tesla', 'Alphabet'],
+                    'KOSPI': ['Samsung', 'SK Hynix', 'Hyundai', 'POSCO', 'LG Chem'],
+                    'KOSDAQ': ['Celltrion', 'Kakao', 'NCSoft', 'Pearl Abyss', 'EcoPro']
+                };
+
+                Object.keys(this.indices).forEach(indexName => {
+                    const index = this.indices[indexName];
+
+                    // 인덱스 변화율 (-5% ~ +5%)
+                    index.change = (Math.random() - 0.5) * 10;
+
+                    // 상위 5개 주식 생성
+                    index.stocks = stockNames[indexName].map(name => ({
+                        name: name,
+                        change: (Math.random() - 0.5) * 20, // -10% ~ +10%
+                        waveData: this.generateWaveData()
+                    }));
+                });
+            }
+
+            generateWaveData() {
+                // 60개 시점의 파동 데이터 생성
+                const points = [];
+                let value = Math.random() * 2 - 1;
+
+                for (let i = 0; i < 60; i++) {
+                    value += (Math.random() - 0.5) * 0.3;
+                    value = Math.max(-2, Math.min(2, value));
+                    points.push(value);
+                }
+
+                return points;
+            }
+
+            updateData() {
+                // 실시간 업데이트 시뮬레이션
+                Object.keys(this.indices).forEach(indexName => {
+                    const index = this.indices[indexName];
+
+                    // 인덱스 변화
+                    index.change += (Math.random() - 0.5) * 0.5;
+                    index.change = Math.max(-10, Math.min(10, index.change));
+
+                    // 각 주식 업데이트
+                    index.stocks.forEach(stock => {
+                        stock.change += (Math.random() - 0.5) * 1;
+                        stock.change = Math.max(-15, Math.min(15, stock.change));
+
+                        // 파동 데이터 업데이트
+                        stock.waveData.shift();
+                        const lastValue = stock.waveData[stock.waveData.length - 1];
+                        const newValue = lastValue + (Math.random() - 0.5) * 0.3;
+                        stock.waveData.push(Math.max(-2, Math.min(2, newValue)));
+                    });
+                });
+            }
+        }
+
+        // =====================================
+        // 2. Three.js 씬 설정
+        // =====================================
+
+        class StockVisualization {
+            constructor() {
+                this.scene = new THREE.Scene();
+                this.camera = new THREE.PerspectiveCamera(
+                    75,
+                    window.innerWidth / window.innerHeight,
+                    0.1,
+                    1000
+                );
+
+                this.renderer = new THREE.WebGLRenderer({
+                    antialias: true,
+                    alpha: true
+                });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(window.devicePixelRatio);
+                document.getElementById('canvas-container').appendChild(this.renderer.domElement);
+
+                this.camera.position.set(0, 20, 50);
+                this.camera.lookAt(0, 0, 0);
+
+                // 데이터 시뮬레이터
+                this.dataSimulator = new StockDataSimulator();
+
+                // 시각화 객체들
+                this.waveObjects = {};
+                this.nebulaParticles = [];
+                this.time = 0;
+
+                // 설정
+                this.config = {
+                    waveSpeed: 0.5,
+                    waveAmplitude: 2.0,
+                    particleCount: 2000,
+                    autoRotate: true,
+                    rotationSpeed: 0.2,
+                    showWaves: true,
+                    showNebula: true
+                };
+
+                this.init();
+            }
+
+            init() {
+                // 조명 설정
+                const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+                this.scene.add(ambientLight);
+
+                const pointLight1 = new THREE.PointLight(0x00ffff, 1, 100);
+                pointLight1.position.set(20, 20, 20);
+                this.scene.add(pointLight1);
+
+                const pointLight2 = new THREE.PointLight(0xff00ff, 1, 100);
+                pointLight2.position.set(-20, -20, -20);
+                this.scene.add(pointLight2);
+
+                // 각 인덱스별 파동 생성
+                this.createIndexWaves();
+
+                // 성운 파티클 생성
+                this.createNebulaParticles();
+
+                // GUI 설정
+                this.setupGUI();
+
+                // 이벤트 리스너
+                window.addEventListener('resize', () => this.onWindowResize());
+
+                // 정보 패널 업데이트
+                this.updateInfoPanel();
+            }
+
+            // =====================================
+            // 3. 인덱스별 3D 파동 생성
+            // =====================================
+
+            createIndexWaves() {
+                const indices = Object.keys(this.dataSimulator.indices);
+                const spacing = 15;
+                const startX = -(indices.length - 1) * spacing / 2;
+
+                indices.forEach((indexName, idx) => {
+                    const indexData = this.dataSimulator.indices[indexName];
+                    const xPosition = startX + idx * spacing;
+
+                    const waveGroup = new THREE.Group();
+                    waveGroup.position.x = xPosition;
+
+                    // 각 주식별 파동 생성
+                    indexData.stocks.forEach((stock, stockIdx) => {
+                        const wave = this.createWave(stock, indexData.color, stockIdx);
+                        waveGroup.add(wave);
+                    });
+
+                    this.scene.add(waveGroup);
+                    this.waveObjects[indexName] = waveGroup;
+
+                    // 인덱스 라벨 생성
+                    this.createLabel(indexName, xPosition, 8);
+                });
+            }
+
+            createWave(stock, baseColor, offset) {
+                const geometry = new THREE.BufferGeometry();
+                const points = [];
+                const colors = [];
+                const color = new THREE.Color(baseColor);
+
+                // 파동 포인트 생성
+                for (let i = 0; i < stock.waveData.length; i++) {
+                    const x = (i - 30) * 0.3;
+                    const y = stock.waveData[i] * this.config.waveAmplitude + offset * 2;
+                    const z = 0;
+
+                    points.push(x, y, z);
+
+                    // 색상: 상승(초록), 하락(빨강)
+                    const colorValue = stock.change > 0 ?
+                        new THREE.Color(0x00ff88) :
+                        new THREE.Color(0xff4466);
+
+                    colors.push(colorValue.r, colorValue.g, colorValue.b);
+                }
+
+                geometry.setAttribute('position',
+                    new THREE.Float32BufferAttribute(points, 3));
+                geometry.setAttribute('color',
+                    new THREE.Float32BufferAttribute(colors, 3));
+
+                const material = new THREE.LineBasicMaterial({
+                    vertexColors: true,
+                    linewidth: 2,
+                    transparent: true,
+                    opacity: 0.8
+                });
+
+                const line = new THREE.Line(geometry, material);
+                line.userData = { stock, baseColor, offset };
+
+                return line;
+            }
+
+            createLabel(text, x, y) {
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                canvas.width = 256;
+                canvas.height = 64;
+
+                context.fillStyle = 'rgba(0, 0, 0, 0.8)';
+                context.fillRect(0, 0, canvas.width, canvas.height);
+
+                context.font = 'bold 24px Courier New';
+                context.fillStyle = '#00ffff';
+                context.textAlign = 'center';
+                context.fillText(text, 128, 40);
+
+                const texture = new THREE.CanvasTexture(canvas);
+                const material = new THREE.SpriteMaterial({
+                    map: texture,
+                    transparent: true
+                });
+
+                const sprite = new THREE.Sprite(material);
+                sprite.position.set(x, y, 0);
+                sprite.scale.set(5, 1.25, 1);
+
+                this.scene.add(sprite);
+            }
+
+            // =====================================
+            // 4. 성운 파티클 효과
+            // =====================================
+
+            createNebulaParticles() {
+                const geometry = new THREE.BufferGeometry();
+                const positions = [];
+                const colors = [];
+                const sizes = [];
+
+                const nebulaColors = [
+                    new THREE.Color(0xFF6B6B),
+                    new THREE.Color(0x4ECDC4),
+                    new THREE.Color(0xFFE66D),
+                    new THREE.Color(0x95E1D3),
+                    new THREE.Color(0xFF00FF),
+                    new THREE.Color(0x00FFFF)
+                ];
+
+                for (let i = 0; i < this.config.particleCount; i++) {
+                    // 랜덤 위치
+                    const x = (Math.random() - 0.5) * 80;
+                    const y = (Math.random() - 0.5) * 40;
+                    const z = (Math.random() - 0.5) * 80;
+
+                    positions.push(x, y, z);
+
+                    // 랜덤 색상
+                    const color = nebulaColors[Math.floor(Math.random() * nebulaColors.length)];
+                    colors.push(color.r, color.g, color.b);
+
+                    // 랜덤 크기
+                    sizes.push(Math.random() * 2 + 0.5);
+                }
+
+                geometry.setAttribute('position',
+                    new THREE.Float32BufferAttribute(positions, 3));
+                geometry.setAttribute('color',
+                    new THREE.Float32BufferAttribute(colors, 3));
+                geometry.setAttribute('size',
+                    new THREE.Float32BufferAttribute(sizes, 1));
+
+                const material = new THREE.PointsMaterial({
+                    size: 0.5,
+                    vertexColors: true,
+                    transparent: true,
+                    opacity: 0.6,
+                    blending: THREE.AdditiveBlending,
+                    sizeAttenuation: true
+                });
+
+                const particles = new THREE.Points(geometry, material);
+                this.scene.add(particles);
+                this.nebulaParticles.push(particles);
+            }
+
+            // =====================================
+            // 5. dat.GUI 컨트롤
+            // =====================================
+
+            setupGUI() {
+                const gui = new dat.GUI();
+
+                const waveFolder = gui.addFolder('Wave Controls');
+                waveFolder.add(this.config, 'waveSpeed', 0.1, 2.0).name('Wave Speed');
+                waveFolder.add(this.config, 'waveAmplitude', 0.5, 5.0).name('Amplitude');
+                waveFolder.add(this.config, 'showWaves').name('Show Waves');
+                waveFolder.open();
+
+                const cameraFolder = gui.addFolder('Camera Controls');
+                cameraFolder.add(this.config, 'autoRotate').name('Auto Rotate');
+                cameraFolder.add(this.config, 'rotationSpeed', 0.1, 1.0).name('Rotation Speed');
+                cameraFolder.open();
+
+                const particleFolder = gui.addFolder('Nebula Controls');
+                particleFolder.add(this.config, 'showNebula').name('Show Nebula');
+                particleFolder.open();
+            }
+
+            // =====================================
+            // 6. 애니메이션 및 업데이트
+            // =====================================
+
+            updateWaves() {
+                Object.keys(this.waveObjects).forEach(indexName => {
+                    const waveGroup = this.waveObjects[indexName];
+                    const indexData = this.dataSimulator.indices[indexName];
+
+                    waveGroup.children.forEach((wave, idx) => {
+                        if (wave.type !== 'Line') return;
+
+                        const stock = indexData.stocks[idx];
+                        const positions = wave.geometry.attributes.position.array;
+                        const colors = wave.geometry.attributes.color.array;
+
+                        // 파동 업데이트
+                        for (let i = 0; i < stock.waveData.length; i++) {
+                            const index = i * 3;
+                            positions[index + 1] = stock.waveData[i] * this.config.waveAmplitude +
+                                                   wave.userData.offset * 2;
+
+                            // 색상 업데이트
+                            const colorValue = stock.change > 0 ?
+                                new THREE.Color(0x00ff88) :
+                                new THREE.Color(0xff4466);
+
+                            colors[index] = colorValue.r;
+                            colors[index + 1] = colorValue.g;
+                            colors[index + 2] = colorValue.b;
+                        }
+
+                        wave.geometry.attributes.position.needsUpdate = true;
+                        wave.geometry.attributes.color.needsUpdate = true;
+                    });
+                });
+            }
+
+            updateNebulaParticles() {
+                this.nebulaParticles.forEach(particles => {
+                    particles.rotation.y += 0.0005;
+
+                    const positions = particles.geometry.attributes.position.array;
+
+                    for (let i = 0; i < positions.length; i += 3) {
+                        // 파동 효과
+                        positions[i + 1] += Math.sin(this.time * 0.5 + i * 0.01) * 0.01;
+
+                        // 회전 효과
+                        const x = positions[i];
+                        const z = positions[i + 2];
+                        const angle = 0.001;
+                        positions[i] = x * Math.cos(angle) - z * Math.sin(angle);
+                        positions[i + 2] = x * Math.sin(angle) + z * Math.cos(angle);
+                    }
+
+                    particles.geometry.attributes.position.needsUpdate = true;
+                    particles.visible = this.config.showNebula;
+                });
+            }
+
+            updateInfoPanel() {
+                const panel = document.getElementById('market-data');
+                let html = '';
+
+                Object.keys(this.dataSimulator.indices).forEach(indexName => {
+                    const index = this.dataSimulator.indices[indexName];
+                    const changeClass = index.change >= 0 ? 'positive' : 'negative';
+                    const changeSign = index.change >= 0 ? '+' : '';
+
+                    html += `
+                        <h3>${indexName}</h3>
+                        <div class="index-info ${changeClass}">
+                            ${changeSign}${index.change.toFixed(2)}%
+                        </div>
+                    `;
+
+                    index.stocks.forEach(stock => {
+                        const stockClass = stock.change >= 0 ? 'positive' : 'negative';
+                        const stockSign = stock.change >= 0 ? '+' : '';
+                        html += `
+                            <div class="stock-item ${stockClass}">
+                                ${stock.name}: ${stockSign}${stock.change.toFixed(2)}%
+                            </div>
+                        `;
+                    });
+                });
+
+                panel.innerHTML = html;
+            }
+
+            onWindowResize() {
+                this.camera.aspect = window.innerWidth / window.innerHeight;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+
+            animate() {
+                requestAnimationFrame(() => this.animate());
+
+                this.time += 0.01 * this.config.waveSpeed;
+
+                // 데이터 업데이트 (매 2초마다)
+                if (Math.floor(this.time) % 2 === 0 && this.time % 1 < 0.02) {
+                    this.dataSimulator.updateData();
+                    this.updateInfoPanel();
+                }
+
+                // 파동 업데이트
+                if (this.config.showWaves) {
+                    this.updateWaves();
+                }
+
+                // 성운 파티클 업데이트
+                this.updateNebulaParticles();
+
+                // 카메라 자동 회전
+                if (this.config.autoRotate) {
+                    this.camera.position.x = Math.sin(this.time * 0.1 * this.config.rotationSpeed) * 50;
+                    this.camera.position.z = Math.cos(this.time * 0.1 * this.config.rotationSpeed) * 50;
+                    this.camera.lookAt(0, 0, 0);
+                }
+
+                this.renderer.render(this.scene, this.camera);
+            }
+        }
+
+        // =====================================
+        // 7. 초기화 및 시작
+        // =====================================
+
+        const visualization = new StockVisualization();
+        visualization.animate();
+
+    </script>
+</body>
+</html>
